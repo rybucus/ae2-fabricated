@@ -9,11 +9,14 @@ package appeng.platform.neoforge.common;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -36,11 +39,15 @@ public final class ModConfigSpec {
     private static final Logger LOG = LoggerFactory.getLogger(ModConfigSpec.class);
 
     private final List<ConfigValue<?>> values;
+    private final Map<String, String> sectionComments;
     @Nullable
     private Path file;
+    @Nullable
+    private String knownContent;
 
-    private ModConfigSpec(List<ConfigValue<?>> values) {
+    private ModConfigSpec(List<ConfigValue<?>> values, Map<String, String> sectionComments) {
         this.values = values;
+        this.sectionComments = sectionComments;
         for (var value : values) {
             value.spec = this;
         }
@@ -50,43 +57,102 @@ public final class ModConfigSpec {
         return values;
     }
 
+    @Nullable
+    public String getSectionComment(String section) {
+        return sectionComments.get(section);
+    }
+
+    @Nullable
+    public Path getFile() {
+        return file;
+    }
+
     /**
      * Loads the config from the given file (creating it with defaults if missing) and remembers the file for
-     * {@link #save()}.
+     * {@link #save()} and {@link #reload()}.
      */
-    public void load(Path file) {
+    public synchronized void load(Path file) {
         this.file = file;
+        this.knownContent = null;
         if (Files.exists(file)) {
+            String content;
             try {
-                var parsed = parse(Files.readAllLines(file, StandardCharsets.UTF_8));
-                for (var value : values) {
-                    var raw = parsed.get(value.path);
-                    if (raw != null) {
-                        try {
-                            value.setFromString(raw);
-                        } catch (RuntimeException e) {
-                            LOG.warn("Invalid value for {} in {}: {}. Using default.", value.path, file, raw);
-                            value.reset();
-                        }
-                    }
-                }
+                content = Files.readString(file, StandardCharsets.UTF_8);
             } catch (IOException e) {
-                LOG.error("Failed to read config file {}", file, e);
+                LOG.error("Failed to read config file {}, using defaults without overwriting it", file, e);
+                values.forEach(ConfigValue::reset);
+                return;
             }
+            apply(content);
+            knownContent = content;
+        } else {
+            values.forEach(ConfigValue::reset);
         }
-        // Always write back to add new keys/comments and normalize values
         save();
     }
 
-    public void save() {
+    /**
+     * Re-reads the file if its content differs from what was last loaded or saved.
+     *
+     * @return true if values were re-read from the file
+     */
+    public synchronized boolean reload() {
+        if (file == null || !Files.exists(file)) {
+            return false;
+        }
+        String content;
+        try {
+            content = Files.readString(file, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            LOG.warn("Failed to re-read config file {}", file, e);
+            return false;
+        }
+        if (content.isBlank() || content.equals(knownContent)) {
+            return false;
+        }
+        apply(content);
+        knownContent = content;
+        LOG.info("Reloaded config file {}", file);
+        return true;
+    }
+
+    public synchronized void save() {
         if (file == null) {
+            return;
+        }
+        var content = serialize();
+        if (content.equals(knownContent)) {
             return;
         }
         try {
             Files.createDirectories(file.getParent());
-            Files.writeString(file, serialize(), StandardCharsets.UTF_8);
+            var temp = file.resolveSibling(file.getFileName() + ".tmp");
+            Files.writeString(temp, content, StandardCharsets.UTF_8);
+            try {
+                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+            }
+            knownContent = content;
         } catch (IOException e) {
             LOG.error("Failed to write config file {}", file, e);
+        }
+    }
+
+    private void apply(String content) {
+        var parsed = parse(content.lines().toList());
+        for (var value : values) {
+            var raw = parsed.get(value.path);
+            if (raw == null) {
+                value.reset();
+                continue;
+            }
+            try {
+                value.setFromString(raw);
+            } catch (RuntimeException e) {
+                LOG.warn("Invalid value for {} in {}: {}. Using default.", value.path, file, raw);
+                value.reset();
+            }
         }
     }
 
@@ -94,14 +160,12 @@ public final class ModConfigSpec {
         var sb = new StringBuilder();
         String currentSection = null;
         for (var value : values) {
-            var lastDot = value.path.lastIndexOf('.');
-            var section = lastDot >= 0 ? value.path.substring(0, lastDot) : "";
-            var key = lastDot >= 0 ? value.path.substring(lastDot + 1) : value.path;
+            var section = value.section;
             if (!section.equals(currentSection)) {
-                if (sb.length() > 0) {
+                if (!sb.isEmpty()) {
                     sb.append('\n');
                 }
-                var sectionComment = value.sectionComment;
+                var sectionComment = sectionComments.get(section);
                 if (sectionComment != null) {
                     appendComment(sb, sectionComment, "");
                 }
@@ -114,11 +178,11 @@ public final class ModConfigSpec {
             if (value.comment != null) {
                 appendComment(sb, value.comment, indent);
             }
-            var rangeComment = value.rangeComment();
+            var rangeComment = value.getRangeComment();
             if (rangeComment != null) {
                 appendComment(sb, rangeComment, indent);
             }
-            sb.append(indent).append(key).append(" = ").append(value.serialize()).append('\n');
+            sb.append(indent).append(value.name).append(" = ").append(value.serialize()).append('\n');
         }
         return sb.toString();
     }
@@ -147,7 +211,6 @@ public final class ModConfigSpec {
             }
             var key = line.substring(0, eq).strip();
             var val = line.substring(eq + 1).strip();
-            // Strip trailing comments outside of strings
             if (!val.startsWith("\"")) {
                 var hash = val.indexOf('#');
                 if (hash >= 0) {
@@ -164,13 +227,19 @@ public final class ModConfigSpec {
         return result;
     }
 
+    public enum RestartType {
+        NONE,
+        WORLD,
+        GAME
+    }
+
     public static final class Builder {
         private final Deque<String> path = new ArrayDeque<>();
         private final List<ConfigValue<?>> values = new ArrayList<>();
+        private final Map<String, String> sectionComments = new HashMap<>();
         @Nullable
         private String pendingComment;
-        @Nullable
-        private String pendingSectionComment;
+        private RestartType pendingRestart = RestartType.NONE;
 
         public Builder comment(String comment) {
             if (pendingComment == null) {
@@ -181,11 +250,22 @@ public final class ModConfigSpec {
             return this;
         }
 
+        public Builder worldRestart() {
+            pendingRestart = RestartType.WORLD;
+            return this;
+        }
+
+        public Builder gameRestart() {
+            pendingRestart = RestartType.GAME;
+            return this;
+        }
+
         public Builder push(String name) {
-            // A comment directly before push() documents the section
-            pendingSectionComment = pendingComment;
-            pendingComment = null;
             path.addLast(name);
+            if (pendingComment != null) {
+                sectionComments.put(String.join(".", path), pendingComment);
+                pendingComment = null;
+            }
             return this;
         }
 
@@ -195,11 +275,13 @@ public final class ModConfigSpec {
         }
 
         private <T extends ConfigValue<?>> T add(String name, T value) {
-            value.path = path.isEmpty() ? name : String.join(".", path) + "." + name;
+            value.section = String.join(".", path);
+            value.name = name;
+            value.path = value.section.isEmpty() ? name : value.section + "." + name;
             value.comment = pendingComment;
-            value.sectionComment = pendingSectionComment;
+            value.restartType = pendingRestart;
             pendingComment = null;
-            pendingSectionComment = null;
+            pendingRestart = RestartType.NONE;
             values.add(value);
             return value;
         }
@@ -221,18 +303,19 @@ public final class ModConfigSpec {
         }
 
         public ModConfigSpec build() {
-            return new ModConfigSpec(List.copyOf(values));
+            return new ModConfigSpec(List.copyOf(values), Map.copyOf(sectionComments));
         }
     }
 
     public abstract static class ConfigValue<T> implements Supplier<T> {
         private final T defaultValue;
-        protected T value;
-        String path;
+        protected volatile T value;
+        String section = "";
+        String name = "";
+        String path = "";
         @Nullable
         String comment;
-        @Nullable
-        String sectionComment;
+        RestartType restartType = RestartType.NONE;
         @Nullable
         ModConfigSpec spec;
 
@@ -262,6 +345,23 @@ public final class ModConfigSpec {
             return path;
         }
 
+        public String getSection() {
+            return section;
+        }
+
+        public String getName() {
+            return name;
+        }
+
+        @Nullable
+        public String getComment() {
+            return comment;
+        }
+
+        public RestartType restartType() {
+            return restartType;
+        }
+
         public void save() {
             if (spec != null) {
                 spec.save();
@@ -279,7 +379,7 @@ public final class ModConfigSpec {
         }
 
         @Nullable
-        String rangeComment() {
+        String getRangeComment() {
             return null;
         }
     }
@@ -320,6 +420,14 @@ public final class ModConfigSpec {
             return value;
         }
 
+        public int getMin() {
+            return min;
+        }
+
+        public int getMax() {
+            return max;
+        }
+
         @Override
         protected Integer validate(Integer value) {
             return Math.max(min, Math.min(max, value));
@@ -331,7 +439,7 @@ public final class ModConfigSpec {
         }
 
         @Override
-        String rangeComment() {
+        String getRangeComment() {
             if (min == Integer.MIN_VALUE && max == Integer.MAX_VALUE) {
                 return null;
             }
@@ -353,6 +461,14 @@ public final class ModConfigSpec {
             return value;
         }
 
+        public double getMin() {
+            return min;
+        }
+
+        public double getMax() {
+            return max;
+        }
+
         @Override
         protected Double validate(Double value) {
             return Math.max(min, Math.min(max, value));
@@ -364,7 +480,7 @@ public final class ModConfigSpec {
         }
 
         @Override
-        String rangeComment() {
+        String getRangeComment() {
             if (min <= Double.MIN_VALUE && max == Double.MAX_VALUE) {
                 return null;
             }
@@ -377,10 +493,13 @@ public final class ModConfigSpec {
             super(defaultValue);
         }
 
+        public Class<T> getEnumClass() {
+            return getDefault().getDeclaringClass();
+        }
+
         @Override
         void setFromString(String raw) {
-            var cls = getDefault().getDeclaringClass();
-            for (var constant : cls.getEnumConstants()) {
+            for (var constant : getEnumClass().getEnumConstants()) {
                 if (constant.name().equalsIgnoreCase(raw)) {
                     value = constant;
                     return;
@@ -395,12 +514,12 @@ public final class ModConfigSpec {
         }
 
         @Override
-        String rangeComment() {
+        String getRangeComment() {
             var names = new ArrayList<String>();
-            for (var constant : getDefault().getDeclaringClass().getEnumConstants()) {
+            for (var constant : getEnumClass().getEnumConstants()) {
                 names.add(constant.name());
             }
-            return "Allowed Values: " + String.join(", ", names).toUpperCase(Locale.ROOT).replace(" ", " ");
+            return "Allowed Values: " + String.join(", ", names).toUpperCase(Locale.ROOT);
         }
     }
 }

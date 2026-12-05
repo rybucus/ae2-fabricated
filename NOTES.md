@@ -315,7 +315,36 @@ EMI is compiled against its 1.21.1 API jar, as upstream does.
 - Guidebook (GuideME is NeoForge-only), Curios, The One Probe, and the data generators (the generated output is used).
 - Spatial storage sky, cloud and weather renderers. Fabric 26.x has no API for custom dimension sky renderers, so the
   spatial dimension renders with vanilla effects.
-- No config screen; config files are read from `config/ae2-client.toml` and `config/ae2-common.toml`.
+- 26.1.2 and 26.3: no config screen; config files are read from `config/ae2-client.toml` and
+  `config/ae2-common.toml`. 26.2 has one, see "Config (26.2)" below.
+
+### Config (26.2)
+
+- `ModConfigSpec` exposes what a screen needs: section, name, comment, range, enum class and NeoForge's
+  `worldRestart()`/`gameRestart()` markers. Values are `volatile`, because the client thread writes them while the
+  integrated server reads them.
+- Files are written atomically (temp file + move) and only when their content changes.
+- `ConfigFileWatcher` watches both files. An external edit is applied without a restart and is never written back,
+  so a half-written file cannot overwrite the user's edit. Our own writes are recognised by content and ignored.
+- Common changes go through `AEConfig.saveAndApply()`/`reload()`: `sync()` runs on the server thread when a server
+  is running, and a changed channel mode repaths all grids, like `/ae2 channelmode` does.
+- Fixed: `setChannelModel` saved the client file instead of the common one.
+- Screen: `modmenu` entrypoint `ModMenuIntegration`, built with YACL by `AEConfigScreen`. It is generated from the
+  specs: one tab per file, one group per section, comments as descriptions. Without YACL, Mod Menu shows no config
+  button. While connected to a remote server, the common tab is read-only.
+- Translations follow NeoForge's key convention:
+  - `ae2.configuration.<key>` and `<key>.tooltip` for options and sections; `<key>.<constant>` for enum values;
+  - `ae2.configuration.section.ae2.client.toml` and `section.ae2.common.toml` for the tabs.
+
+  They live in `assets/ae2fabric/lang` (`en_us`, `ru_ru`), so upstream's lang files stay untouched. Missing keys fall
+  back to the config comment, and for names to the key split into words.
+- Mod Menu and YACL are `compileOnly`, plus `localRuntime` for dev runs; both are only `suggests` in
+  `fabric.mod.json`.
+- `./gradlew runClientGameTest -PplaytestSuite=config` (`Ae2ConfigPlaytest`):
+  - Opens the screen through Mod Menu's API and screenshots both tabs.
+  - Edits the common file on disk and waits for the live reload.
+  - In a world with a controller, changes the channel mode through the screen. It then checks the saved file and that
+    the grid repathed into the new mode.
 
 ### Behavior differences from upstream
 
@@ -330,4 +359,5 @@ EMI is compiled against its 1.21.1 API jar, as upstream does.
 
 - Human playtest on each version, including recipe viewers (JEI, REI, EMI) and Jade/WTHIT tooltips, which the scripted
   playtest does not cover.
-- Optional: a Fabric API for spatial sky rendering, a config screen, and porting datagen.
+- Optional: a Fabric API for spatial sky rendering, porting the 26.2 config screen to the other versions, and porting
+  datagen.

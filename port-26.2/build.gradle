@@ -132,6 +132,10 @@ dependencies {
     compileOnly "mezz.jei:jei-${project.jei_minecraft_version}-fabric-api:${project.jei_version}"
     compileOnly("maven.modrinth:wthit:${project.wthit_version}") { transitive = false }
     compileOnly("maven.modrinth:jade:${project.jade_version}") { transitive = false }
+    compileOnly("maven.modrinth:modmenu:${project.modmenu_version}") { transitive = false }
+    compileOnly("maven.modrinth:yacl:${project.yacl_version}") { transitive = false }
+    localRuntime("maven.modrinth:modmenu:${project.modmenu_version}") { transitive = false }
+    localRuntime("maven.modrinth:yacl:${project.yacl_version}") { transitive = false }
 
     include(api("teamreborn:energy:${project.tr_energy_version}")) {
         exclude group: 'net.fabricmc.fabric-api'

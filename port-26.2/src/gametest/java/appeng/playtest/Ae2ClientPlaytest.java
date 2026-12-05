@@ -61,7 +61,7 @@ public class Ae2ClientPlaytest implements FabricClientGameTest {
 
     @Override
     public void runTest(ClientGameTestContext context) {
-        if ("screenshots".equals(System.getProperty("ae2.playtest.suite"))) {
+        if (!"playtest".equals(System.getProperty("ae2.playtest.suite", "playtest"))) {
             return;
         }
         try (TestSingleplayerContext singleplayer = context.worldBuilder()

@@ -26,6 +26,8 @@ import java.nio.file.Path;
 
 import net.fabricmc.loader.api.FabricLoader;
 
+import appeng.hooks.ticking.TickHandler;
+import appeng.platform.neoforge.common.ConfigFileWatcher;
 import appeng.platform.neoforge.common.ModConfigSpec;
 import appeng.platform.neoforge.common.ModConfigSpec.BooleanValue;
 import appeng.platform.neoforge.common.ModConfigSpec.DoubleValue;
@@ -52,12 +54,19 @@ public final class AEConfig {
 
     private static AEConfig instance;
 
+    private volatile ChannelMode appliedChannelMode;
+
     // FABRIC: Config files are loaded directly instead of through NeoForge's config tracker. File names match
     // NeoForge's defaults (config/ae2-client.toml and config/ae2-common.toml).
     private AEConfig(Path configDir) {
-        client.spec.load(configDir.resolve(AppEng.MOD_ID + "-client.toml"));
-        common.spec.load(configDir.resolve(AppEng.MOD_ID + "-common.toml"));
+        var clientFile = configDir.resolve(AppEng.MOD_ID + "-client.toml");
+        var commonFile = configDir.resolve(AppEng.MOD_ID + "-common.toml");
+        client.spec.load(clientFile);
+        common.spec.load(commonFile);
         common.sync();
+        appliedChannelMode = common.channels.get();
+        ConfigFileWatcher.watch(clientFile, this::reload);
+        ConfigFileWatcher.watch(commonFile, this::reload);
     }
 
     public static void register() {
@@ -70,14 +79,50 @@ public final class AEConfig {
      * Re-reads both config files from disk (e.g. after they were edited while the game is running).
      */
     public void reload() {
-        var configDir = FabricLoader.getInstance().getConfigDir();
-        client.spec.load(configDir.resolve(AppEng.MOD_ID + "-client.toml"));
-        common.spec.load(configDir.resolve(AppEng.MOD_ID + "-common.toml"));
-        common.sync();
+        client.spec.reload();
+        if (common.spec.reload()) {
+            applyCommonChanges();
+        }
     }
 
     public static AEConfig instance() {
         return instance;
+    }
+
+    public ModConfigSpec getClientSpec() {
+        return client.spec;
+    }
+
+    public ModConfigSpec getCommonSpec() {
+        return common.spec;
+    }
+
+    public void saveAndApply() {
+        save();
+        applyCommonChanges();
+    }
+
+    private void applyCommonChanges() {
+        var appEng = AppEng.instance();
+        var server = appEng != null ? appEng.getCurrentServer() : null;
+        if (server == null) {
+            applyCommonChangesNow(false);
+        } else {
+            server.execute(() -> applyCommonChangesNow(true));
+        }
+    }
+
+    private void applyCommonChangesNow(boolean onServerThread) {
+        common.sync();
+        var channelMode = common.channels.get();
+        if (channelMode != appliedChannelMode) {
+            appliedChannelMode = channelMode;
+            if (onServerThread) {
+                for (var grid : TickHandler.instance().getGridList()) {
+                    grid.getPathingService().repath();
+                }
+            }
+        }
     }
 
     // Tunnels
@@ -331,8 +376,9 @@ public final class AEConfig {
     public void setChannelModel(ChannelMode mode) {
         if (mode != common.channels.get()) {
             common.channels.set(mode);
-            client.spec.save();
+            common.spec.save();
         }
+        appliedChannelMode = mode;
     }
 
     /**
@@ -458,11 +504,12 @@ public final class AEConfig {
             var builder = new ModConfigSpec.Builder();
 
             builder.push("recipeViewers");
-            this.disableColoredCableRecipesInRecipeViewer = define(builder, "disableColoredCableRecipesInRecipeViewer",
-                    true);
-            this.enableFacadesInRecipeViewer = define(builder, "enableFacadesInRecipeViewer", false,
+            this.disableColoredCableRecipesInRecipeViewer = define(builder.worldRestart(),
+                    "disableColoredCableRecipesInRecipeViewer", true);
+            this.enableFacadesInRecipeViewer = define(builder.worldRestart(), "enableFacadesInRecipeViewer", false,
                     "Show facades in REI/JEI/EMI item list");
-            this.enableFacadeRecipesInRecipeViewer = define(builder, "enableFacadeRecipesInRecipeViewer", true,
+            this.enableFacadeRecipesInRecipeViewer = define(builder.worldRestart(),
+                    "enableFacadeRecipesInRecipeViewer", true,
                     "Show facade recipes in REI/JEI/EMI for supported blocks");
             this.exposeNetworkInventoryToEmi = define(builder, "provideNetworkInventoryToEmi", false,
                     "Expose the full network inventory to EMI, which might cause performance problems.");

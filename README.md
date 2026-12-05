@@ -43,7 +43,10 @@ are **alpha**: they pass upstream's automated tests, but haven't had much real-w
 - Fluid amounts use Fabric's units (81000 droplets per bucket), so worlds can't be moved between NeoForge and Fabric.
 - On 26.x, the spatial storage dimension uses the vanilla sky, clouds and weather. Fabric 26.x has no way to give a
   dimension custom sky rendering.
-- No in-game config screen. Settings are in `config/ae2-client.toml` and `config/ae2-common.toml`.
+- Settings are in `config/ae2-client.toml` and `config/ae2-common.toml`. On 26.2, edits to these files apply
+  while the game runs. With [Mod Menu](https://modrinth.com/mod/modmenu) and [YACL](https://modrinth.com/mod/yacl)
+  installed, they can also be changed in game: Mods → Applied Energistics 2: Fabricated → configure. The other
+  versions have no in-game config screen.
 
 See [NOTES.md](NOTES.md) for the full porting log, design decisions and known gaps.
 
