@@ -330,16 +330,17 @@ EMI is compiled against its 1.21.1 API jar, as upstream does.
   is running, and a changed channel mode repaths all grids, like `/ae2 channelmode` does.
 - Fixed: `setChannelModel` saved the client file instead of the common one.
 - Screen: `modmenu` entrypoint `ModMenuIntegration`, built with YACL by `AEConfigScreen`. It is generated from the
-  specs: one tab per file, one group per section, comments as descriptions. Without YACL, Mod Menu shows no config
-  button. While connected to a remote server, the common tab is read-only.
+  specs: one tab per file, one group per section, comments as descriptions. While connected to a remote server, the
+  common tab is read-only.
 - Translations follow NeoForge's key convention:
   - `ae2.configuration.<key>` and `<key>.tooltip` for options and sections; `<key>.<constant>` for enum values;
   - `ae2.configuration.section.ae2.client.toml` and `section.ae2.common.toml` for the tabs.
 
   They live in `assets/ae2fabric/lang` (`en_us`, `ru_ru`), so upstream's lang files stay untouched. Missing keys fall
   back to the config comment, and for names to the key split into words.
-- Mod Menu and YACL are `compileOnly`, plus `localRuntime` for dev runs; both are only `suggests` in
-  `fabric.mod.json`.
+- YACL is a required dependency: it is in `depends` in `fabric.mod.json` and `implementation` in Gradle. It declares
+  `"environment": "*"`, so dedicated servers need it too. Mod Menu stays optional: `compileOnly` plus `localRuntime`
+  for dev runs, and `suggests` in `fabric.mod.json`.
 - `./gradlew runClientGameTest -PplaytestSuite=config` (`Ae2ConfigPlaytest`):
   - Opens the screen through Mod Menu's API and screenshots both tabs.
   - Edits the common file on disk and waits for the live reload.

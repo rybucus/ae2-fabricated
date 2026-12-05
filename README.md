@@ -19,8 +19,11 @@ possible: same content, same recipes, same mod ID (`ae2`) and the same `appeng.a
 | 26.2 | `v26.2.1-alpha` | `26.2.1-alpha.1+fabric` | `port-26.2/` |
 | 26.3 | `v26.3.1-alpha` | `26.3.1-alpha.1+fabric` | `port-26.3/` |
 
-All versions need [Fabric API](https://modrinth.com/mod/fabric-api). Team Reborn Energy is bundled. All releases
-are **alpha**: they pass upstream's automated tests, but haven't had much real-world play yet.
+All versions need [Fabric API](https://modrinth.com/mod/fabric-api). The 26.2 version also needs
+[YACL](https://modrinth.com/mod/yacl) (Yet Another Config Lib) 3.9.7 or newer, on both the client and the server; it
+does not start without it. [Mod Menu](https://modrinth.com/mod/modmenu) is optional and opens the config screen.
+Team Reborn Energy is bundled. All releases are **alpha**: they pass upstream's automated tests, but haven't had much
+real-world play yet.
 
 ## Status
 
@@ -44,9 +47,8 @@ are **alpha**: they pass upstream's automated tests, but haven't had much real-w
 - On 26.x, the spatial storage dimension uses the vanilla sky, clouds and weather. Fabric 26.x has no way to give a
   dimension custom sky rendering.
 - Settings are in `config/ae2-client.toml` and `config/ae2-common.toml`. On 26.2, edits to these files apply
-  while the game runs. With [Mod Menu](https://modrinth.com/mod/modmenu) and [YACL](https://modrinth.com/mod/yacl)
-  installed, they can also be changed in game: Mods → Applied Energistics 2: Fabricated → configure. The other
-  versions have no in-game config screen.
+  while the game runs. With [Mod Menu](https://modrinth.com/mod/modmenu) installed, they can also be changed in game:
+  Mods → Applied Energistics 2: Fabricated → configure. The other versions have no in-game config screen.
 
 See [NOTES.md](NOTES.md) for the full porting log, design decisions and known gaps.
 

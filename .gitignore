@@ -12,6 +12,7 @@
 /port*/.idea/
 /port*/*.iml
 /port*/.kotlin/
+/port*/.fabric/
 /port*/bin/
 /ref/
 /tools/scratch/
